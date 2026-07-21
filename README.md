@@ -1,17 +1,24 @@
-# Color to Transparent
+# Useful Tools
 
-A browser-based tool that removes specific colors from images and exports PNGs with transparency. Upload one or more images, pick the colors you want to make transparent, preview the results, and download each processed file.
+A browser-based toolkit for image utilities. Everything runs **entirely in your browser** — images are never uploaded to a server.
 
-Everything runs **entirely in your browser** — images are never uploaded to a server.
+## Tools
+
+| Tool | What it does |
+|------|----------------|
+| **Global color remove** | Make every pixel matching selected color(s) transparent |
+| **Connected region remove** | Click a pixel; only the connected matching region becomes transparent |
+
+Switch tools with the **Tool** dropdown in the sidebar.
 
 ## Features
 
 - **Multi-image upload** — drag-and-drop or file picker; process several images in one session
-- **Multiple target colors** — remove more than one color per image
-- **Color picker** — choose a color manually with a picker and hex input
-- **Eyedropper** — click any uploaded thumbnail to sample a pixel color
-- **Tolerance control** — match near-colors to handle JPEG compression and anti-aliased edges
-- **Live preview** — original and processed views update automatically as you change settings
+- **Global color remove** — multiple target colors, picker + hex, eyedropper from thumbnails
+- **Connected region remove** — click to flood-fill a local region; multiple clicks add regions (OR)
+- **Tolerance** — match near-colors for JPEG edges and anti-aliasing
+- **Gap seal** (connected mode) — break thin same-color bridges so separated areas stay separate
+- **Live preview** — original and processed views update as settings change
 - **Per-image download** — export each result as `{original-name}-transparent.png`
 
 ## Quick start
@@ -25,7 +32,7 @@ Everything runs **entirely in your browser** — images are never uploaded to a 
 
 ```bash
 git clone <your-repo-url>
-cd color-to-transparent   # or your project folder name
+cd UsefulTools
 npm install
 npm run dev
 ```
@@ -43,17 +50,30 @@ Static assets are written to `dist/` and can be deployed to any static host (Git
 
 ## Usage
 
-1. **Upload images** — drag files onto the drop zone, or click **Choose files**. Supported formats: PNG, JPEG, WebP, GIF, BMP.
-2. **Add colors to remove** — use the color picker and **Add** button, or click an original thumbnail to sample a color with the eyedropper.
-3. **Adjust tolerance** — use the slider (0–100, default 10). Higher values match similar shades; lower values require a closer match.
-4. **Preview** — the processed column updates automatically when colors or tolerance change.
-5. **Download** — click **Download PNG** on any card to save that image with transparency.
+### Shared
 
-Use **Clear all** to reset the session and free memory from loaded images.
+1. **Upload images** — drag files onto the drop zone, or click **Choose files**. Supported: PNG, JPEG, WebP, GIF, BMP.
+2. **Choose a tool** from the dropdown.
+3. **Adjust tolerance** (0–100, default 10) as needed.
+4. **Download** — click **Download PNG** on any card.
+
+Use **Clear all** to reset the session and free memory.
+
+### Global color remove
+
+1. Add colors with the picker + **Add**, or click an original thumbnail to sample.
+2. Preview updates for all matching pixels across each image.
+
+### Connected region remove
+
+1. Click an original preview to select a starting pixel (samples its color and floods from there).
+2. Click again to add more regions on the same or other images.
+3. Raise **Gap seal** if a thin crack in a divider causes the fill to leak into another area.
+4. Use **Clear seeds** to reset region selections.
 
 ### Tolerance
 
-Color matching uses **per-channel tolerance**: for each pixel, red, green, and blue must each be within ±N of the target color (where N is the slider value).
+Color matching uses **per-channel tolerance**: red, green, and blue must each be within ±N of the target.
 
 | Value | Behavior |
 |-------|----------|
@@ -61,14 +81,17 @@ Color matching uses **per-channel tolerance**: for each pixel, red, green, and b
 | `5–15` | Good default for PNGs and clean backgrounds |
 | `20–30` | Helps with JPEG artifacts and soft edges |
 | `40–60` | Aggressive; may remove similar but unintended colors |
-| `70–100` | Very aggressive; use only when you need to wipe a broad range of similar shades |
+| `70–100` | Very aggressive; use only for a broad range of similar shades |
 
-### Tips
+### Gap seal (connected mode)
 
-- For a solid background, sample the background with the eyedropper rather than guessing the hex value.
-- If edges look jagged, increase tolerance slightly.
-- If too much of the image becomes transparent, decrease tolerance or remove extra swatches.
-- Very large images are processed on the main thread; processing may take a moment for high-resolution files.
+| Value | Behavior |
+|-------|----------|
+| `0` | Classic flood fill — any touching path of matching pixels connects |
+| `1` | Ignore ~1–2 px bridges (e.g. a 1px crack in a separator line) |
+| `2+` | Ignore thicker accidental bridges (soft edges, imperfect separators) |
+
+Algorithm: erode the match mask → flood fill → dilate → intersect with the original match mask.
 
 ## Supported formats
 
@@ -81,16 +104,14 @@ Color matching uses **per-channel tolerance**: for each pixel, red, green, and b
 | BMP | Yes | Yes (as PNG) |
 | SVG | No | — |
 
-SVG and other non-raster formats are rejected with an inline error message.
-
 ## How it works
 
 1. Each uploaded file is loaded into an offscreen `<canvas>` via the Canvas API.
-2. Pixel data is read with `getImageData`.
-3. For each pixel, if **any** selected color matches within tolerance, the alpha channel is set to `0`.
-4. The result is exported with `canvas.toBlob('image/png')` and shown in the preview.
+2. **Global:** every pixel matching any selected color within tolerance gets alpha `0`.
+3. **Connected:** from each seed, a 4-connected flood fill (with optional gap seal) marks the region; those pixels get alpha `0`.
+4. Results are exported with `canvas.toBlob('image/png')`.
 
-Re-processing is debounced (150 ms) when colors or tolerance change, so slider adjustments stay responsive.
+Re-processing is debounced (150 ms) when settings change.
 
 ## Project structure
 
@@ -101,7 +122,7 @@ Re-processing is debounced (150 ms) when colors or tolerance change, so slider a
 ├── src/
 │   ├── main.ts             # State, event wiring, debounced processing
 │   ├── ui.ts               # DOM layout, controls, preview grid
-│   ├── imageProcessor.ts   # Canvas pixel logic, color matching, PNG export
+│   ├── imageProcessor.ts   # Canvas pixel logic, flood fill, PNG export
 │   ├── types.ts            # Shared TypeScript interfaces
 │   └── styles.css          # Layout and theme
 └── public/                 # Static assets (favicon)

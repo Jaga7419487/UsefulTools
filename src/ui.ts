@@ -1,13 +1,16 @@
-import type { AppState, ImageJob, RGB } from './types';
+import type { AppState, ImageJob, RGB, ToolMode } from './types';
 import { rgbToHex } from './imageProcessor';
 
 export interface UIHandlers {
   onFilesSelected: (files: FileList) => void;
   onClearAll: () => void;
+  onToolModeChange: (mode: ToolMode) => void;
   onAddColor: (color: RGB) => void;
   onRemoveColor: (index: number) => void;
   onToleranceChange: (tolerance: number) => void;
-  onEyedropperClick: (jobId: string, clickX: number, clickY: number, displayWidth: number, displayHeight: number) => void;
+  onGapSealChange: (gapSeal: number) => void;
+  onClearSeeds: () => void;
+  onImageClick: (jobId: string, clickX: number, clickY: number, displayWidth: number, displayHeight: number) => void;
   onDownload: (jobId: string) => void;
 }
 
@@ -15,8 +18,17 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
   root.innerHTML = `
     <div class="app">
       <header class="header">
-        <h1>Color to Transparent</h1>
-        <p class="subtitle">Upload images, pick colors to remove, and download PNGs with transparency.</p>
+        <div class="header-text">
+          <h1>Useful Tools</h1>
+          <p class="subtitle">Pick a tool, process images in your browser, and download PNGs.</p>
+        </div>
+        <div class="header-tool">
+          <label for="tool-mode" class="tool-label">Tool</label>
+          <select id="tool-mode" class="tool-select">
+            <option value="global-color-remove">Global color remove</option>
+            <option value="connected-region-remove">Connected region remove</option>
+          </select>
+        </div>
       </header>
       <div class="layout">
         <aside class="panel controls">
@@ -33,15 +45,21 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
             <p class="error" id="upload-error" hidden></p>
             <button type="button" class="btn btn-ghost" id="clear-all" hidden>Clear all</button>
           </section>
-          <section class="section">
+          <section class="section" id="global-colors-section">
             <h2>Colors to remove</h2>
             <div class="color-input-row">
               <input type="color" id="color-picker" value="#ffffff" />
               <input type="text" id="hex-input" class="hex-input" value="#ffffff" maxlength="7" spellcheck="false" />
               <button type="button" class="btn btn-secondary" id="add-color">Add</button>
             </div>
-            <p class="hint">Click an uploaded thumbnail to sample a color (eyedropper).</p>
+            <p class="hint">Click an uploaded thumbnail to sample a color (eyedropper). Ctrl+Z undoes the last color change.</p>
             <ul class="swatch-list" id="swatch-list"></ul>
+          </section>
+          <section class="section" id="connected-seeds-section" hidden>
+            <h2>Region selection</h2>
+            <p class="hint">Click an original preview to select a starting pixel. Multiple clicks add regions (OR). Ctrl+Z undoes the last seed.</p>
+            <ul class="swatch-list" id="seed-list"></ul>
+            <button type="button" class="btn btn-ghost" id="clear-seeds" hidden>Clear seeds</button>
           </section>
           <section class="section">
             <h2>Tolerance</h2>
@@ -50,6 +68,14 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
               <span class="slider-value" id="tolerance-value">10</span>
             </div>
             <p class="hint">Higher values match similar shades (helps with JPEG edges).</p>
+          </section>
+          <section class="section" id="gap-seal-section" hidden>
+            <h2>Gap seal</h2>
+            <div class="slider-row">
+              <input type="range" id="gap-seal" min="0" max="8" value="0" />
+              <span class="slider-value" id="gap-seal-value">0</span>
+            </div>
+            <p class="hint">Break thin same-color bridges so separated areas stay separate.</p>
           </section>
         </aside>
         <main class="panel results">
@@ -67,12 +93,20 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
   const fileInput = root.querySelector<HTMLInputElement>('#file-input')!;
   const uploadError = root.querySelector<HTMLElement>('#upload-error')!;
   const clearAllBtn = root.querySelector<HTMLButtonElement>('#clear-all')!;
+  const toolModeSelect = root.querySelector<HTMLSelectElement>('#tool-mode')!;
+  const globalColorsSection = root.querySelector<HTMLElement>('#global-colors-section')!;
+  const connectedSeedsSection = root.querySelector<HTMLElement>('#connected-seeds-section')!;
+  const gapSealSection = root.querySelector<HTMLElement>('#gap-seal-section')!;
   const colorPicker = root.querySelector<HTMLInputElement>('#color-picker')!;
   const hexInput = root.querySelector<HTMLInputElement>('#hex-input')!;
   const addColorBtn = root.querySelector<HTMLButtonElement>('#add-color')!;
   const swatchList = root.querySelector<HTMLElement>('#swatch-list')!;
+  const seedList = root.querySelector<HTMLElement>('#seed-list')!;
+  const clearSeedsBtn = root.querySelector<HTMLButtonElement>('#clear-seeds')!;
   const toleranceSlider = root.querySelector<HTMLInputElement>('#tolerance')!;
   const toleranceValue = root.querySelector<HTMLElement>('#tolerance-value')!;
+  const gapSealSlider = root.querySelector<HTMLInputElement>('#gap-seal')!;
+  const gapSealValue = root.querySelector<HTMLElement>('#gap-seal-value')!;
   const emptyState = root.querySelector<HTMLElement>('#empty-state')!;
   const previewGrid = root.querySelector<HTMLElement>('#preview-grid')!;
 
@@ -94,6 +128,10 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
 
   clearAllBtn.addEventListener('click', handlers.onClearAll);
 
+  toolModeSelect.addEventListener('change', () => {
+    handlers.onToolModeChange(toolModeSelect.value as ToolMode);
+  });
+
   colorPicker.addEventListener('input', () => {
     hexInput.value = colorPicker.value;
   });
@@ -113,10 +151,18 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
     }
   });
 
+  clearSeedsBtn.addEventListener('click', handlers.onClearSeeds);
+
   toleranceSlider.addEventListener('input', () => {
     const val = Number(toleranceSlider.value);
     toleranceValue.textContent = String(val);
     handlers.onToleranceChange(val);
+  });
+
+  gapSealSlider.addEventListener('input', () => {
+    const val = Number(gapSealSlider.value);
+    gapSealValue.textContent = String(val);
+    handlers.onGapSealChange(val);
   });
 
   return {
@@ -125,9 +171,21 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
       uploadError.hidden = !message;
     },
     render(state: AppState) {
+      const isConnected = state.toolMode === 'connected-region-remove';
+
+      toolModeSelect.value = state.toolMode;
+      globalColorsSection.hidden = isConnected;
+      connectedSeedsSection.hidden = !isConnected;
+      gapSealSection.hidden = !isConnected;
+
       clearAllBtn.hidden = state.jobs.length === 0;
       emptyState.hidden = state.jobs.length > 0;
       previewGrid.hidden = state.jobs.length === 0;
+
+      toleranceSlider.value = String(state.tolerance);
+      toleranceValue.textContent = String(state.tolerance);
+      gapSealSlider.value = String(state.gapSeal);
+      gapSealValue.textContent = String(state.gapSeal);
 
       swatchList.innerHTML = state.colors
         .map(
@@ -146,8 +204,28 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
         });
       });
 
+      const jobNameById = new Map(state.jobs.map((j) => [j.id, j.file.name]));
+      seedList.innerHTML = state.seeds
+        .map((seed) => {
+          const name = jobNameById.get(seed.jobId) ?? 'image';
+          return `
+          <li class="swatch-item">
+            <span class="swatch" style="background:${rgbToHex(seed.color)}" title="${rgbToHex(seed.color)}"></span>
+            <span class="swatch-hex">${rgbToHex(seed.color)} <span class="seed-meta">@ ${seed.x},${seed.y} · ${escapeHtml(name)}</span></span>
+          </li>`;
+        })
+        .join('');
+
+      clearSeedsBtn.hidden = state.seeds.length === 0;
+
+      const clickHint = isConnected ? '(click to select region)' : '(click to sample)';
+      const hasInput = isConnected ? state.seeds.length > 0 : state.colors.length > 0;
+
       previewGrid.innerHTML = state.jobs
-        .map((job) => renderJobCard(job, state.colors.length > 0))
+        .map((job) => {
+          const jobSeeds = state.seeds.filter((s) => s.jobId === job.id);
+          return renderJobCard(job, hasInput, clickHint, isConnected, jobSeeds.length);
+        })
         .join('');
 
       state.jobs.forEach((job) => {
@@ -155,7 +233,7 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
         if (thumb) {
           thumb.addEventListener('click', (e) => {
             const rect = thumb.getBoundingClientRect();
-            handlers.onEyedropperClick(
+            handlers.onImageClick(
               job.id,
               e.clientX - rect.left,
               e.clientY - rect.top,
@@ -175,19 +253,40 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
   };
 }
 
-function renderJobCard(job: ImageJob, hasColors: boolean): string {
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderJobCard(
+  job: ImageJob,
+  hasInput: boolean,
+  clickHint: string,
+  isConnected: boolean,
+  seedCount: number,
+): string {
   const baseName = job.file.name.replace(/\.[^.]+$/, '');
   const downloadName = `${baseName}-transparent.png`;
+  let placeholderText = 'Add a color to preview';
+  if (isConnected) {
+    placeholderText = seedCount > 0 ? 'Processing…' : 'Click original to select a region';
+  } else if (hasInput) {
+    placeholderText = 'Processing…';
+  }
+
   const processed = job.processedUrl
     ? `<img src="${job.processedUrl}" alt="Processed ${job.file.name}" class="preview-img processed" />`
-    : `<div class="preview-placeholder">${hasColors ? 'Processing…' : 'Add a color to preview'}</div>`;
+    : `<div class="preview-placeholder">${placeholderText}</div>`;
 
   return `
     <article class="preview-card" data-id="${job.id}">
       <h3 class="preview-name" title="${job.file.name}">${job.file.name}</h3>
       <div class="preview-pair">
         <div class="preview-col">
-          <span class="preview-label">Original <span class="eyedropper-hint">(click to sample)</span></span>
+          <span class="preview-label">Original <span class="eyedropper-hint">${clickHint}</span></span>
           <img id="thumb-${job.id}" src="${job.originalUrl}" alt="Original ${job.file.name}" class="preview-img thumb" />
         </div>
         <div class="preview-col">

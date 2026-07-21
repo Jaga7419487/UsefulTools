@@ -4,6 +4,15 @@ export interface RGB {
   b: number;
 }
 
+export type ToolMode = 'global-color-remove' | 'connected-region-remove';
+
+export interface RegionSeed {
+  jobId: string;
+  x: number;
+  y: number;
+  color: RGB;
+}
+
 export interface ImageJob {
   id: string;
   file: File;
@@ -13,7 +22,10 @@ export interface ImageJob {
 }
 
 export interface AppState {
+  toolMode: ToolMode;
   jobs: ImageJob[];
   colors: RGB[];
   tolerance: number;
+  gapSeal: number;
+  seeds: RegionSeed[];
 }

@@ -1,12 +1,21 @@
 import './styles.css';
-import type { AppState, ImageJob, RGB } from './types';
+import type { AppState, ImageJob, RegionSeed, RGB, ToolMode } from './types';
 import {
   isRasterImage,
   loadImageFromFile,
   processImageFile,
-  sampleColorFromImage,
+  processImageFileConnected,
+  samplePixelFromImage,
 } from './imageProcessor';
 import { createApp, downloadBlob } from './ui';
+
+const MAX_UNDO = 50;
+
+type UndoAction =
+  | { tool: 'global-color-remove'; type: 'add-color'; color: RGB }
+  | { tool: 'global-color-remove'; type: 'remove-color'; color: RGB; index: number }
+  | { tool: 'connected-region-remove'; type: 'add-seed'; seed: RegionSeed }
+  | { tool: 'connected-region-remove'; type: 'clear-seeds'; seeds: RegionSeed[] };
 
 function generateId(): string {
   return crypto.randomUUID();
@@ -21,15 +30,68 @@ function revokeJobUrls(job: ImageJob) {
   if (job.processedUrl) URL.revokeObjectURL(job.processedUrl);
 }
 
+function clearProcessed(jobs: ImageJob[]) {
+  jobs.forEach((job) => {
+    if (job.processedUrl) URL.revokeObjectURL(job.processedUrl);
+    job.processedUrl = null;
+    job.processedBlob = null;
+  });
+}
+
+function cloneSeed(seed: RegionSeed): RegionSeed {
+  return { jobId: seed.jobId, x: seed.x, y: seed.y, color: { ...seed.color } };
+}
+
 const state: AppState = {
+  toolMode: 'global-color-remove',
   jobs: [],
   colors: [],
   tolerance: 10,
+  gapSeal: 0,
+  seeds: [],
 };
+
+const undoStack: UndoAction[] = [];
 
 let processTimer: ReturnType<typeof setTimeout> | null = null;
 let processing = false;
 let pendingProcess = false;
+
+function pushUndo(action: UndoAction) {
+  undoStack.push(action);
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+}
+
+function undoLastMove() {
+  for (let i = undoStack.length - 1; i >= 0; i--) {
+    if (undoStack[i].tool !== state.toolMode) continue;
+    const action = undoStack.splice(i, 1)[0];
+
+    if (action.tool === 'global-color-remove') {
+      if (action.type === 'add-color') {
+        const idx = state.colors.findLastIndex((c) => colorsEqual(c, action.color));
+        if (idx >= 0) state.colors.splice(idx, 1);
+      } else {
+        state.colors.splice(action.index, 0, action.color);
+      }
+    } else if (action.type === 'add-seed') {
+      const idx = state.seeds.findLastIndex(
+        (s) =>
+          s.jobId === action.seed.jobId &&
+          s.x === action.seed.x &&
+          s.y === action.seed.y &&
+          colorsEqual(s.color, action.seed.color),
+      );
+      if (idx >= 0) state.seeds.splice(idx, 1);
+    } else {
+      state.seeds = action.seeds.map(cloneSeed);
+    }
+
+    scheduleProcess();
+    ui.render(state);
+    return;
+  }
+}
 
 const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
   onFilesSelected(files) {
@@ -59,19 +121,37 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
   onClearAll() {
     state.jobs.forEach(revokeJobUrls);
     state.jobs = [];
+    state.seeds = [];
+    undoStack.length = 0;
     ui.showUploadError('');
+    ui.render(state);
+  },
+
+  onToolModeChange(mode: ToolMode) {
+    if (state.toolMode === mode) return;
+    state.toolMode = mode;
+    clearProcessed(state.jobs);
+    scheduleProcess();
     ui.render(state);
   },
 
   onAddColor(color) {
     if (state.colors.some((c) => colorsEqual(c, color))) return;
     state.colors.push(color);
+    pushUndo({ tool: 'global-color-remove', type: 'add-color', color: { ...color } });
     scheduleProcess();
     ui.render(state);
   },
 
   onRemoveColor(index) {
-    state.colors.splice(index, 1);
+    const [removed] = state.colors.splice(index, 1);
+    if (!removed) return;
+    pushUndo({
+      tool: 'global-color-remove',
+      type: 'remove-color',
+      color: { ...removed },
+      index,
+    });
     scheduleProcess();
     ui.render(state);
   },
@@ -81,14 +161,52 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
     scheduleProcess();
   },
 
-  async onEyedropperClick(jobId, clickX, clickY, displayWidth, displayHeight) {
+  onGapSealChange(gapSeal) {
+    state.gapSeal = gapSeal;
+    scheduleProcess();
+  },
+
+  onClearSeeds() {
+    if (state.seeds.length === 0) return;
+    pushUndo({
+      tool: 'connected-region-remove',
+      type: 'clear-seeds',
+      seeds: state.seeds.map(cloneSeed),
+    });
+    state.seeds = [];
+    clearProcessed(state.jobs);
+    scheduleProcess();
+    ui.render(state);
+  },
+
+  async onImageClick(jobId, clickX, clickY, displayWidth, displayHeight) {
     const job = state.jobs.find((j) => j.id === jobId);
     if (!job) return;
     try {
       const img = await loadImageFromFile(job.file);
-      const color = sampleColorFromImage(img, clickX, clickY, displayWidth, displayHeight);
-      if (!state.colors.some((c) => colorsEqual(c, color))) {
-        state.colors.push(color);
+      const sampled = samplePixelFromImage(img, clickX, clickY, displayWidth, displayHeight);
+
+      if (state.toolMode === 'connected-region-remove') {
+        const seed: RegionSeed = {
+          jobId,
+          x: sampled.x,
+          y: sampled.y,
+          color: sampled.color,
+        };
+        state.seeds.push(seed);
+        pushUndo({ tool: 'connected-region-remove', type: 'add-seed', seed: cloneSeed(seed) });
+        scheduleProcess();
+        ui.render(state);
+        return;
+      }
+
+      if (!state.colors.some((c) => colorsEqual(c, sampled.color))) {
+        state.colors.push(sampled.color);
+        pushUndo({
+          tool: 'global-color-remove',
+          type: 'add-color',
+          color: { ...sampled.color },
+        });
         scheduleProcess();
         ui.render(state);
       }
@@ -105,6 +223,20 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
   },
 });
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable;
+}
+
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey || e.altKey) return;
+  if (isEditableTarget(e.target)) return;
+  e.preventDefault();
+  undoLastMove();
+});
+
 function scheduleProcess() {
   if (processTimer) clearTimeout(processTimer);
   processTimer = setTimeout(() => void runProcessAll(), 150);
@@ -116,28 +248,60 @@ async function runProcessAll() {
     return;
   }
 
-  if (state.colors.length === 0) {
-    state.jobs.forEach((job) => {
-      if (job.processedUrl) URL.revokeObjectURL(job.processedUrl);
-      job.processedUrl = null;
-      job.processedBlob = null;
-    });
+  if (state.toolMode === 'global-color-remove') {
+    if (state.colors.length === 0) {
+      clearProcessed(state.jobs);
+      ui.render(state);
+      return;
+    }
+
+    processing = true;
     ui.render(state);
-    return;
-  }
 
-  processing = true;
-  ui.render(state);
+    for (const job of state.jobs) {
+      try {
+        const blob = await processImageFile(job.file, state.colors, state.tolerance);
+        if (job.processedUrl) URL.revokeObjectURL(job.processedUrl);
+        job.processedBlob = blob;
+        job.processedUrl = URL.createObjectURL(blob);
+      } catch {
+        job.processedBlob = null;
+        job.processedUrl = null;
+      }
+    }
+  } else {
+    const jobsWithSeeds = new Set(state.seeds.map((s) => s.jobId));
+    if (jobsWithSeeds.size === 0) {
+      clearProcessed(state.jobs);
+      ui.render(state);
+      return;
+    }
 
-  for (const job of state.jobs) {
-    try {
-      const blob = await processImageFile(job.file, state.colors, state.tolerance);
-      if (job.processedUrl) URL.revokeObjectURL(job.processedUrl);
-      job.processedBlob = blob;
-      job.processedUrl = URL.createObjectURL(blob);
-    } catch {
-      job.processedBlob = null;
-      job.processedUrl = null;
+    processing = true;
+    ui.render(state);
+
+    for (const job of state.jobs) {
+      const jobSeeds = state.seeds.filter((s) => s.jobId === job.id);
+      if (jobSeeds.length === 0) {
+        if (job.processedUrl) URL.revokeObjectURL(job.processedUrl);
+        job.processedUrl = null;
+        job.processedBlob = null;
+        continue;
+      }
+      try {
+        const blob = await processImageFileConnected(
+          job.file,
+          jobSeeds,
+          state.tolerance,
+          state.gapSeal,
+        );
+        if (job.processedUrl) URL.revokeObjectURL(job.processedUrl);
+        job.processedBlob = blob;
+        job.processedUrl = URL.createObjectURL(blob);
+      } catch {
+        job.processedBlob = null;
+        job.processedUrl = null;
+      }
     }
   }
 
