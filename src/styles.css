@@ -764,3 +764,244 @@ body {
   text-align: center;
   padding: 1rem;
 }
+
+.file-converter-panel {
+  width: min(100%, 900px);
+}
+
+.file-upload-section h3 {
+  margin: 0 0 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.file-dropzone {
+  padding: 1.4rem 1rem;
+}
+
+.file-dropzone .btn {
+  margin-top: 0.65rem;
+}
+
+.conversion-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.conversion-toolbar .hint {
+  max-width: 640px;
+}
+
+.conversion-toolbar .btn {
+  flex: 0 0 auto;
+}
+
+.engine-status {
+  margin: 1rem 0 0;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid rgb(108 140 255 / 25%);
+  border-radius: 8px;
+  background: rgb(108 140 255 / 8%);
+  color: var(--accent-hover);
+  font-size: 0.82rem;
+}
+
+.conversion-empty {
+  margin-top: 1.25rem;
+  padding: 1.5rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.conversion-empty p {
+  margin: 0 0 0.85rem;
+}
+
+.format-summary {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+}
+
+.format-summary strong {
+  display: inline-block;
+  min-width: 52px;
+  color: var(--text);
+}
+
+.conversion-jobs {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1.25rem;
+}
+
+.conversion-job {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgb(15 17 23 / 42%);
+}
+
+.conversion-job-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.conversion-file-name {
+  min-width: 0;
+}
+
+.conversion-file-name strong {
+  display: block;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversion-file-name span {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  text-transform: capitalize;
+}
+
+.conversion-remove {
+  padding: 0 0.25rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.conversion-remove:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.conversion-remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.conversion-controls {
+  display: grid;
+  grid-template-columns: minmax(64px, auto) 24px minmax(120px, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.conversion-source {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.conversion-arrow {
+  color: var(--accent-hover);
+  text-align: center;
+}
+
+.conversion-target {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.conversion-target:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(108 140 255 / 14%);
+}
+
+.conversion-warning {
+  margin: 0.65rem 0 0;
+  color: #f5c26b;
+  font-size: 0.78rem;
+}
+
+.conversion-progress {
+  height: 5px;
+  margin-top: 0.85rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.conversion-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 150ms ease-out;
+}
+
+.conversion-status {
+  min-height: 1.2rem;
+  margin: 0.65rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.conversion-status.error {
+  color: var(--danger);
+}
+
+.conversion-actions {
+  display: flex;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+}
+
+.conversion-actions .btn {
+  width: auto;
+  margin: 0;
+}
+
+.conversion-actions .conversion-run {
+  min-width: 120px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 560px) {
+  .conversion-toolbar,
+  .conversion-actions {
+    flex-direction: column;
+  }
+
+  .conversion-toolbar .btn,
+  .conversion-actions .btn {
+    width: 100%;
+  }
+}

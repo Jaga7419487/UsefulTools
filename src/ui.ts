@@ -1,5 +1,7 @@
 import type {
   AppState,
+  ConversionFormat,
+  ConversionJob,
   ImageJob,
   NumberBase,
   RGB,
@@ -7,6 +9,7 @@ import type {
   TwosComplementField,
 } from './types';
 import { formatBase } from './baseConverter';
+import { getFormatsForCategory } from './fileConverter';
 import { rgbToHex } from './imageProcessor';
 import {
   formatTwosComplement,
@@ -26,6 +29,12 @@ export interface UIHandlers {
   onConverterInput: (base: NumberBase, text: string) => void;
   onTwosComplementInput: (field: TwosComplementField, text: string) => void;
   onTwosComplementBitWidthChange: (bitWidth: number) => void;
+  onConversionFilesSelected: (files: FileList) => void;
+  onConversionTargetChange: (jobId: string, target: ConversionFormat) => void;
+  onConvertFile: (jobId: string) => void;
+  onDownloadConversion: (jobId: string) => void;
+  onRemoveConversion: (jobId: string) => void;
+  onClearConversions: () => void;
   onImageClick: (jobId: string, clickX: number, clickY: number, displayWidth: number, displayHeight: number) => void;
   onDownload: (jobId: string) => void;
 }
@@ -45,6 +54,7 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
             <option value="connected-region-remove">Connected region remove</option>
             <option value="base-converter">DEC / HEX / OCT / BIN</option>
             <option value="twos-complement">Two's complement</option>
+            <option value="file-converter">File converter</option>
           </select>
         </div>
       </header>
@@ -159,6 +169,45 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
           Binary and hex are decoded using the selected width. Spaces, underscores, 0b, and 0x are accepted.
         </p>
       </main>
+      <main class="panel converter-panel file-converter-panel" id="file-converter-panel" hidden>
+        <div class="converter-heading">
+          <span class="eyebrow">Private, local conversion</span>
+          <h2>File converter</h2>
+          <p>Convert images, audio, and video without uploading files to a server.</p>
+        </div>
+        <section class="file-upload-section" aria-labelledby="file-upload-heading">
+          <h3 id="file-upload-heading">Choose files</h3>
+          <div class="dropzone file-dropzone" id="conversion-dropzone">
+            <p>Drag & drop files here</p>
+            <p class="hint">Up to 100 MB per file</p>
+            <label class="btn btn-secondary">
+              Choose files
+              <input
+                type="file"
+                id="conversion-file-input"
+                accept=".jpeg,.jpg,.jfif,.png,.tiff,.tif,.heic,.heif,.gif,.webp,.bmp,.mp3,.wav,.m4a,.aac,.ogg,.flac,.weba,.mp4,.webm,.mov"
+                multiple
+                hidden
+              />
+            </label>
+          </div>
+          <p class="error" id="conversion-upload-error" hidden></p>
+          <div class="conversion-toolbar">
+            <p class="hint">MIDI is not supported. GIF animation is preserved for GIF/WebP targets; animated WebP exports its first frame.</p>
+            <button type="button" class="btn btn-ghost" id="clear-conversions" hidden>Clear all</button>
+          </div>
+        </section>
+        <p class="engine-status" id="conversion-engine-status" aria-live="polite"></p>
+        <div class="conversion-empty" id="conversion-empty">
+          <p>Add files to choose an output format.</p>
+          <div class="format-summary">
+            <span><strong>Images</strong> JPEG, JFIF, PNG, TIFF, HEIC, HEIF, GIF, WebP, BMP</span>
+            <span><strong>Audio</strong> MP3, WAV, M4A, AAC, OGG, FLAC, WebA</span>
+            <span><strong>Video</strong> MP4, WebM, MOV</span>
+          </div>
+        </div>
+        <div class="conversion-jobs" id="conversion-jobs" hidden></div>
+      </main>
     </div>
   `;
 
@@ -179,6 +228,14 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
   const twosBitStrip = root.querySelector<HTMLElement>('#twos-bit-strip')!;
   const twosSignSummary = root.querySelector<HTMLElement>('#twos-sign-summary')!;
   const twosFormula = root.querySelector<HTMLElement>('#twos-formula')!;
+  const fileConverterPanel = root.querySelector<HTMLElement>('#file-converter-panel')!;
+  const conversionDropzone = root.querySelector<HTMLElement>('#conversion-dropzone')!;
+  const conversionFileInput = root.querySelector<HTMLInputElement>('#conversion-file-input')!;
+  const conversionUploadError = root.querySelector<HTMLElement>('#conversion-upload-error')!;
+  const clearConversionsBtn = root.querySelector<HTMLButtonElement>('#clear-conversions')!;
+  const conversionEngineStatus = root.querySelector<HTMLElement>('#conversion-engine-status')!;
+  const conversionEmpty = root.querySelector<HTMLElement>('#conversion-empty')!;
+  const conversionJobs = root.querySelector<HTMLElement>('#conversion-jobs')!;
   const dropzone = root.querySelector<HTMLElement>('#dropzone')!;
   const fileInput = root.querySelector<HTMLInputElement>('#file-input')!;
   const uploadError = root.querySelector<HTMLElement>('#upload-error')!;
@@ -215,6 +272,28 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
     if (fileInput.files?.length) handlers.onFilesSelected(fileInput.files);
     fileInput.value = '';
   });
+
+  conversionDropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    conversionDropzone.classList.add('dragover');
+  });
+  conversionDropzone.addEventListener('dragleave', () => {
+    conversionDropzone.classList.remove('dragover');
+  });
+  conversionDropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    conversionDropzone.classList.remove('dragover');
+    if (e.dataTransfer?.files.length) {
+      handlers.onConversionFilesSelected(e.dataTransfer.files);
+    }
+  });
+  conversionFileInput.addEventListener('change', () => {
+    if (conversionFileInput.files?.length) {
+      handlers.onConversionFilesSelected(conversionFileInput.files);
+    }
+    conversionFileInput.value = '';
+  });
+  clearConversionsBtn.addEventListener('click', handlers.onClearConversions);
 
   clearAllBtn.addEventListener('click', handlers.onClearAll);
 
@@ -326,16 +405,21 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
       const isConnected = state.toolMode === 'connected-region-remove';
       const isConverter = state.toolMode === 'base-converter';
       const isTwosComplement = state.toolMode === 'twos-complement';
-      const isNumericTool = isConverter || isTwosComplement;
+      const isFileConverter = state.toolMode === 'file-converter';
+      const isStandaloneTool = isConverter || isTwosComplement || isFileConverter;
 
       toolModeSelect.value = state.toolMode;
-      imageLayout.hidden = isNumericTool;
+      toolModeSelect.disabled = state.fileConverter.isBusy;
+      imageLayout.hidden = isStandaloneTool;
       converterPanel.hidden = !isConverter;
       twosPanel.hidden = !isTwosComplement;
+      fileConverterPanel.hidden = !isFileConverter;
       subtitle.textContent = isConverter
         ? 'Convert integers between decimal, hexadecimal, octal, and binary.'
         : isTwosComplement
           ? 'Encode signed integers and decode fixed-width two’s complement values.'
+          : isFileConverter
+            ? 'Convert common image, audio, and video formats entirely in your browser.'
           : 'Pick a tool, process images in your browser, and download PNGs.';
       globalColorsSection.hidden = isConnected;
       connectedSeedsSection.hidden = !isConnected;
@@ -410,6 +494,38 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
             ? `${raw} = 2^${twos.bitWidth} + (${twos.value})`
             : `${raw} is stored directly; the sign bit stays 0.`;
       }
+
+      conversionUploadError.textContent = state.fileConverter.uploadError ?? '';
+      conversionUploadError.hidden = state.fileConverter.uploadError === null;
+      conversionEngineStatus.textContent = state.fileConverter.engineStatus ?? '';
+      conversionEngineStatus.hidden = state.fileConverter.engineStatus === null;
+      clearConversionsBtn.hidden = state.fileConverter.jobs.length === 0;
+      clearConversionsBtn.disabled = state.fileConverter.isBusy;
+      conversionEmpty.hidden = state.fileConverter.jobs.length > 0;
+      conversionJobs.hidden = state.fileConverter.jobs.length === 0;
+      conversionJobs.innerHTML = state.fileConverter.jobs
+        .map((job) => renderConversionJob(job, state.fileConverter.isBusy))
+        .join('');
+
+      conversionJobs.querySelectorAll<HTMLSelectElement>('.conversion-target').forEach((select) => {
+        select.addEventListener('change', () => {
+          handlers.onConversionTargetChange(
+            select.dataset.jobId!,
+            select.value as ConversionFormat,
+          );
+        });
+      });
+      conversionJobs.querySelectorAll<HTMLButtonElement>('.conversion-run').forEach((button) => {
+        button.addEventListener('click', () => handlers.onConvertFile(button.dataset.jobId!));
+      });
+      conversionJobs.querySelectorAll<HTMLButtonElement>('.conversion-download').forEach((button) => {
+        button.addEventListener('click', () => {
+          handlers.onDownloadConversion(button.dataset.jobId!);
+        });
+      });
+      conversionJobs.querySelectorAll<HTMLButtonElement>('.conversion-remove').forEach((button) => {
+        button.addEventListener('click', () => handlers.onRemoveConversion(button.dataset.jobId!));
+      });
 
       clearAllBtn.hidden = state.jobs.length === 0;
       emptyState.hidden = state.jobs.length > 0;
@@ -612,11 +728,94 @@ function renderJobCard(
   `;
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderConversionJob(job: ConversionJob, isBusy: boolean): string {
+  const targets = getFormatsForCategory(job.category)
+    .map(
+      (format) =>
+        `<option value="${format.extension}" ${format.extension === job.targetFormat ? 'selected' : ''}>${format.label}</option>`,
+    )
+    .join('');
+  const isWorking = job.status === 'loading-engine' || job.status === 'converting';
+  const status =
+    job.status === 'loading-engine'
+      ? 'Loading conversion engine…'
+      : job.status === 'converting'
+        ? `Converting… ${Math.round(job.progress * 100)}%`
+        : job.status === 'completed' && job.outputBlob
+          ? `Ready · ${formatFileSize(job.outputBlob.size)}`
+          : job.status === 'error'
+            ? job.error ?? 'Conversion failed.'
+            : `${formatFileSize(job.file.size)} source file`;
+  const gifToStatic =
+    job.sourceFormat === 'gif' &&
+    job.targetFormat !== 'gif' &&
+    job.targetFormat !== 'webp';
+  const webpAnimationNotice = job.sourceFormat === 'webp';
+
+  return `
+    <article class="conversion-job">
+      <div class="conversion-job-heading">
+        <div class="conversion-file-name">
+          <strong title="${escapeHtml(job.file.name)}">${escapeHtml(job.file.name)}</strong>
+          <span>${job.category} · ${job.sourceFormat.toUpperCase()}</span>
+        </div>
+        <button
+          type="button"
+          class="conversion-remove"
+          data-job-id="${job.id}"
+          aria-label="Remove ${escapeHtml(job.file.name)}"
+          ${isBusy ? 'disabled' : ''}
+        >×</button>
+      </div>
+      <div class="conversion-controls">
+        <span class="conversion-source">${job.sourceFormat.toUpperCase()}</span>
+        <span class="conversion-arrow" aria-hidden="true">→</span>
+        <label>
+          <span class="sr-only">Output format for ${escapeHtml(job.file.name)}</span>
+          <select
+            class="conversion-target"
+            data-job-id="${job.id}"
+            ${isBusy ? 'disabled' : ''}
+          >${targets}</select>
+        </label>
+      </div>
+      ${gifToStatic ? '<p class="conversion-warning">Only the first GIF frame will be exported.</p>' : ''}
+      ${webpAnimationNotice ? '<p class="conversion-warning">If this WebP is animated, only its first frame will be exported.</p>' : ''}
+      <div class="conversion-progress" ${isWorking ? '' : 'hidden'}>
+        <span style="width:${Math.max(3, job.progress * 100)}%"></span>
+      </div>
+      <p class="conversion-status${job.status === 'error' ? ' error' : ''}" aria-live="polite">${escapeHtml(status)}</p>
+      <div class="conversion-actions">
+        <button
+          type="button"
+          class="btn btn-primary conversion-run"
+          data-job-id="${job.id}"
+          ${isBusy ? 'disabled' : ''}
+        >${job.status === 'completed' ? 'Convert again' : 'Convert'}</button>
+        <button
+          type="button"
+          class="btn btn-secondary conversion-download"
+          data-job-id="${job.id}"
+          ${job.status === 'completed' ? '' : 'hidden'}
+        >Download ${job.targetFormat.toUpperCase()}</button>
+      </div>
+    </article>
+  `;
+}
+
 export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

@@ -1,5 +1,13 @@
 import './styles.css';
-import type { AppState, ImageJob, RegionSeed, RGB, ToolMode } from './types';
+import type {
+  AppState,
+  ConversionFormat,
+  ConversionJob,
+  ImageJob,
+  RegionSeed,
+  RGB,
+  ToolMode,
+} from './types';
 import {
   isRasterImage,
   loadImageFromFile,
@@ -8,8 +16,17 @@ import {
   samplePixelFromImage,
 } from './imageProcessor';
 import { parseBase } from './baseConverter';
+import { enableCrossOriginIsolation } from './crossOriginIsolation';
+import {
+  convertFile,
+  getDefaultTarget,
+  unloadConversionEngine,
+  validateConversionFile,
+} from './fileConverter';
 import { parseTwosComplement, wrapSignedValue } from './twosComplement';
 import { createApp, downloadBlob } from './ui';
+
+enableCrossOriginIsolation();
 
 const MAX_UNDO = 50;
 
@@ -63,6 +80,12 @@ const state: AppState = {
     error: null,
     notice: null,
   },
+  fileConverter: {
+    jobs: [],
+    uploadError: null,
+    engineStatus: null,
+    isBusy: false,
+  },
 };
 
 const undoStack: UndoAction[] = [];
@@ -107,6 +130,27 @@ function undoLastMove() {
   }
 }
 
+function clearConversionJobs() {
+  state.fileConverter.jobs.forEach((job) => {
+    if (job.outputUrl) URL.revokeObjectURL(job.outputUrl);
+  });
+  state.fileConverter.jobs = [];
+  state.fileConverter.uploadError = null;
+  state.fileConverter.engineStatus = null;
+  state.fileConverter.isBusy = false;
+  unloadConversionEngine();
+}
+
+function clearConversionOutput(job: ConversionJob) {
+  if (job.outputUrl) URL.revokeObjectURL(job.outputUrl);
+  job.outputBlob = null;
+  job.outputUrl = null;
+  job.outputFilename = null;
+  job.progress = 0;
+  job.error = null;
+  job.status = 'ready';
+}
+
 const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
   onFilesSelected(files) {
     const errors: string[] = [];
@@ -143,8 +187,16 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
 
   onToolModeChange(mode: ToolMode) {
     if (state.toolMode === mode) return;
+    if (state.toolMode === 'file-converter') {
+      unloadConversionEngine();
+      state.fileConverter.engineStatus = null;
+    }
     state.toolMode = mode;
-    if (mode !== 'base-converter' && mode !== 'twos-complement') {
+    if (
+      mode !== 'base-converter' &&
+      mode !== 'twos-complement' &&
+      mode !== 'file-converter'
+    ) {
       clearProcessed(state.jobs);
       scheduleProcess();
     }
@@ -234,6 +286,120 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
     ui.render(state);
   },
 
+  onConversionFilesSelected(files) {
+    const errors: string[] = [];
+    const jobs: ConversionJob[] = [];
+
+    Array.from(files).forEach((file) => {
+      try {
+        const source = validateConversionFile(file);
+        jobs.push({
+          id: generateId(),
+          file,
+          sourceFormat: source.extension,
+          category: source.category,
+          targetFormat: getDefaultTarget(source.extension),
+          status: 'ready',
+          progress: 0,
+          outputBlob: null,
+          outputUrl: null,
+          outputFilename: null,
+          error: null,
+        });
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : `${file.name} is not supported.`);
+      }
+    });
+
+    state.fileConverter.uploadError = errors.length > 0 ? errors.join(' ') : null;
+    state.fileConverter.jobs.push(...jobs);
+    ui.render(state);
+  },
+
+  onConversionTargetChange(jobId, target: ConversionFormat) {
+    if (state.fileConverter.isBusy) return;
+    const job = state.fileConverter.jobs.find((candidate) => candidate.id === jobId);
+    if (!job) return;
+    clearConversionOutput(job);
+    job.targetFormat = target;
+    ui.render(state);
+  },
+
+  async onConvertFile(jobId) {
+    if (state.fileConverter.isBusy) return;
+    const job = state.fileConverter.jobs.find((candidate) => candidate.id === jobId);
+    if (!job) return;
+
+    clearConversionOutput(job);
+    state.fileConverter.isBusy = true;
+    state.fileConverter.engineStatus = 'Starting conversion…';
+    job.status = 'converting';
+    job.progress = 0;
+    ui.render(state);
+
+    let lastProgressRender = 0;
+    try {
+      const result = await convertFile(
+        job.file,
+        job.targetFormat,
+        (progress) => {
+          job.status = 'converting';
+          job.progress = progress;
+          const now = performance.now();
+          if (progress >= 1 || now - lastProgressRender > 100) {
+            lastProgressRender = now;
+            ui.render(state);
+          }
+        },
+        (message) => {
+          state.fileConverter.engineStatus = message;
+          if (/loading the local conversion engine/i.test(message)) {
+            job.status = 'loading-engine';
+          } else if (job.status === 'loading-engine') {
+            job.status = 'converting';
+          }
+          ui.render(state);
+        },
+      );
+      job.outputBlob = result.blob;
+      job.outputUrl = URL.createObjectURL(result.blob);
+      job.outputFilename = result.filename;
+      job.progress = 1;
+      job.status = 'completed';
+      job.error = null;
+      state.fileConverter.engineStatus = null;
+    } catch (error) {
+      job.status = 'error';
+      job.error = error instanceof Error ? error.message : 'Conversion failed.';
+      job.progress = 0;
+      state.fileConverter.engineStatus = null;
+    } finally {
+      state.fileConverter.isBusy = false;
+      ui.render(state);
+    }
+  },
+
+  onDownloadConversion(jobId) {
+    const job = state.fileConverter.jobs.find((candidate) => candidate.id === jobId);
+    if (!job?.outputBlob || !job.outputFilename) return;
+    downloadBlob(job.outputBlob, job.outputFilename);
+  },
+
+  onRemoveConversion(jobId) {
+    if (state.fileConverter.isBusy) return;
+    const index = state.fileConverter.jobs.findIndex((candidate) => candidate.id === jobId);
+    if (index < 0) return;
+    const [job] = state.fileConverter.jobs.splice(index, 1);
+    if (job.outputUrl) URL.revokeObjectURL(job.outputUrl);
+    ui.render(state);
+  },
+
+  onClearConversions() {
+    if (state.fileConverter.isBusy) return;
+    clearConversionJobs();
+    ui.render(state);
+  },
+
   async onImageClick(jobId, clickX, clickY, displayWidth, displayHeight) {
     const job = state.jobs.find((j) => j.id === jobId);
     if (!job) return;
@@ -298,7 +464,13 @@ function scheduleProcess() {
 }
 
 async function runProcessAll() {
-  if (state.toolMode === 'base-converter' || state.toolMode === 'twos-complement') return;
+  if (
+    state.toolMode === 'base-converter' ||
+    state.toolMode === 'twos-complement' ||
+    state.toolMode === 'file-converter'
+  ) {
+    return;
+  }
 
   if (processing) {
     pendingProcess = true;

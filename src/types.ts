@@ -8,10 +8,38 @@ export type ToolMode =
   | 'global-color-remove'
   | 'connected-region-remove'
   | 'base-converter'
-  | 'twos-complement';
+  | 'twos-complement'
+  | 'file-converter';
 
 export type NumberBase = 'dec' | 'hex' | 'oct' | 'bin';
 export type TwosComplementField = 'signed' | 'unsigned' | 'hex' | 'bin';
+export type ConversionCategory = 'image' | 'audio' | 'video';
+export type ConversionFormat =
+  | 'jpeg'
+  | 'jfif'
+  | 'png'
+  | 'tiff'
+  | 'heic'
+  | 'heif'
+  | 'gif'
+  | 'webp'
+  | 'bmp'
+  | 'mp3'
+  | 'wav'
+  | 'm4a'
+  | 'aac'
+  | 'ogg'
+  | 'flac'
+  | 'weba'
+  | 'mp4'
+  | 'webm'
+  | 'mov';
+export type ConversionJobStatus =
+  | 'ready'
+  | 'loading-engine'
+  | 'converting'
+  | 'completed'
+  | 'error';
 
 export interface ConverterState {
   value: bigint | null;
@@ -42,6 +70,27 @@ export interface ImageJob {
   processedBlob: Blob | null;
 }
 
+export interface ConversionJob {
+  id: string;
+  file: File;
+  sourceFormat: ConversionFormat;
+  category: ConversionCategory;
+  targetFormat: ConversionFormat;
+  status: ConversionJobStatus;
+  progress: number;
+  outputBlob: Blob | null;
+  outputUrl: string | null;
+  outputFilename: string | null;
+  error: string | null;
+}
+
+export interface FileConverterState {
+  jobs: ConversionJob[];
+  uploadError: string | null;
+  engineStatus: string | null;
+  isBusy: boolean;
+}
+
 export interface AppState {
   toolMode: ToolMode;
   jobs: ImageJob[];
@@ -51,4 +100,5 @@ export interface AppState {
   seeds: RegionSeed[];
   converter: ConverterState;
   twosComplement: TwosComplementState;
+  fileConverter: FileConverterState;
 }
