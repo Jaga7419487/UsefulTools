@@ -8,6 +8,7 @@ import {
   samplePixelFromImage,
 } from './imageProcessor';
 import { parseBase } from './baseConverter';
+import { parseTwosComplement, wrapSignedValue } from './twosComplement';
 import { createApp, downloadBlob } from './ui';
 
 const MAX_UNDO = 50;
@@ -54,6 +55,13 @@ const state: AppState = {
     value: null,
     activeBase: null,
     error: null,
+  },
+  twosComplement: {
+    value: null,
+    bitWidth: 8,
+    activeField: null,
+    error: null,
+    notice: null,
   },
 };
 
@@ -136,7 +144,7 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
   onToolModeChange(mode: ToolMode) {
     if (state.toolMode === mode) return;
     state.toolMode = mode;
-    if (mode !== 'base-converter') {
+    if (mode !== 'base-converter' && mode !== 'twos-complement') {
       clearProcessed(state.jobs);
       scheduleProcess();
     }
@@ -195,6 +203,34 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
     } catch (error) {
       state.converter.error = error instanceof Error ? error.message : 'Enter a valid integer.';
     }
+    ui.render(state);
+  },
+
+  onTwosComplementInput(field, text) {
+    state.twosComplement.activeField = field;
+    state.twosComplement.notice = null;
+    try {
+      state.twosComplement.value = parseTwosComplement(text, field, state.twosComplement.bitWidth);
+      state.twosComplement.error = null;
+    } catch (error) {
+      state.twosComplement.error = error instanceof Error ? error.message : 'Enter a valid value.';
+    }
+    ui.render(state);
+  },
+
+  onTwosComplementBitWidthChange(bitWidth) {
+    if (!Number.isInteger(bitWidth) || bitWidth < 2 || bitWidth > 256) return;
+
+    const previous = state.twosComplement.value;
+    const wrapped = previous === null ? null : wrapSignedValue(previous, bitWidth);
+    state.twosComplement.bitWidth = bitWidth;
+    state.twosComplement.value = wrapped;
+    state.twosComplement.activeField = null;
+    state.twosComplement.error = null;
+    state.twosComplement.notice =
+      previous !== null && wrapped !== previous
+        ? `Value wrapped to ${wrapped} to fit ${bitWidth} bits.`
+        : null;
     ui.render(state);
   },
 
@@ -262,7 +298,7 @@ function scheduleProcess() {
 }
 
 async function runProcessAll() {
-  if (state.toolMode === 'base-converter') return;
+  if (state.toolMode === 'base-converter' || state.toolMode === 'twos-complement') return;
 
   if (processing) {
     pendingProcess = true;

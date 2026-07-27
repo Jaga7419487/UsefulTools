@@ -1,6 +1,18 @@
-import type { AppState, ImageJob, NumberBase, RGB, ToolMode } from './types';
+import type {
+  AppState,
+  ImageJob,
+  NumberBase,
+  RGB,
+  ToolMode,
+  TwosComplementField,
+} from './types';
 import { formatBase } from './baseConverter';
 import { rgbToHex } from './imageProcessor';
+import {
+  formatTwosComplement,
+  getSignedRange,
+  getUnsignedValue,
+} from './twosComplement';
 
 export interface UIHandlers {
   onFilesSelected: (files: FileList) => void;
@@ -12,6 +24,8 @@ export interface UIHandlers {
   onGapSealChange: (gapSeal: number) => void;
   onClearSeeds: () => void;
   onConverterInput: (base: NumberBase, text: string) => void;
+  onTwosComplementInput: (field: TwosComplementField, text: string) => void;
+  onTwosComplementBitWidthChange: (bitWidth: number) => void;
   onImageClick: (jobId: string, clickX: number, clickY: number, displayWidth: number, displayHeight: number) => void;
   onDownload: (jobId: string) => void;
 }
@@ -30,6 +44,7 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
             <option value="global-color-remove">Global color remove</option>
             <option value="connected-region-remove">Connected region remove</option>
             <option value="base-converter">DEC / HEX / OCT / BIN</option>
+            <option value="twos-complement">Two's complement</option>
           </select>
         </div>
       </header>
@@ -104,6 +119,46 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
           Non-negative integers only. Prefixes 0x, 0o, and 0b are accepted.
         </p>
       </main>
+      <main class="panel converter-panel twos-panel" id="twos-complement-panel" hidden>
+        <div class="converter-heading">
+          <span class="eyebrow">Signed integer encoding</span>
+          <h2>Two's complement converter</h2>
+          <p>Enter a signed value or decode a fixed-width bit pattern.</p>
+        </div>
+        <section class="bit-width-section" aria-labelledby="bit-width-label">
+          <div class="bit-width-heading">
+            <div>
+              <span class="control-label" id="bit-width-label">Bit width</span>
+              <span class="bit-range" id="twos-range"></span>
+            </div>
+            <label class="custom-width">
+              <span>Custom</span>
+              <input type="number" id="twos-custom-width" min="2" max="256" step="1" value="8" aria-label="Custom bit width" />
+              <span>bits</span>
+            </label>
+          </div>
+          <div class="width-presets" aria-label="Common bit widths">
+            ${[8, 16, 32, 64].map((width) => `<button type="button" class="width-preset" data-width="${width}">${width}-bit</button>`).join('')}
+          </div>
+        </section>
+        <div class="converter-fields twos-fields">
+          ${renderTwosComplementRow('signed', 'DEC', 'Signed decimal', '-42')}
+          ${renderTwosComplementRow('unsigned', 'UDEC', 'Unsigned storage', '214')}
+          ${renderTwosComplementRow('hex', 'HEX', 'Hex bit pattern', 'D6')}
+          ${renderTwosComplementRow('bin', 'BIN', 'Binary bit pattern', '11010110')}
+        </div>
+        <section class="bit-inspector" id="bit-inspector" hidden aria-live="polite">
+          <div class="bit-inspector-heading">
+            <span class="control-label">Stored bits</span>
+            <span class="sign-summary" id="twos-sign-summary"></span>
+          </div>
+          <div class="bit-strip" id="twos-bit-strip" aria-label="Stored bit pattern"></div>
+          <p class="twos-formula" id="twos-formula"></p>
+        </section>
+        <p class="converter-message" id="twos-message" aria-live="polite">
+          Binary and hex are decoded using the selected width. Spaces, underscores, 0b, and 0x are accepted.
+        </p>
+      </main>
     </div>
   `;
 
@@ -111,8 +166,19 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
   const imageLayout = root.querySelector<HTMLElement>('#image-layout')!;
   const converterPanel = root.querySelector<HTMLElement>('#converter-panel')!;
   const converterMessage = root.querySelector<HTMLElement>('#converter-message')!;
-  const converterInputs = Array.from(root.querySelectorAll<HTMLInputElement>('.converter-input'));
-  const converterCopyButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('.converter-copy'));
+  const converterInputs = Array.from(converterPanel.querySelectorAll<HTMLInputElement>('.converter-input'));
+  const converterCopyButtons = Array.from(converterPanel.querySelectorAll<HTMLButtonElement>('.converter-copy'));
+  const twosPanel = root.querySelector<HTMLElement>('#twos-complement-panel')!;
+  const twosMessage = root.querySelector<HTMLElement>('#twos-message')!;
+  const twosRange = root.querySelector<HTMLElement>('#twos-range')!;
+  const twosCustomWidth = root.querySelector<HTMLInputElement>('#twos-custom-width')!;
+  const widthPresetButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('.width-preset'));
+  const twosInputs = Array.from(twosPanel.querySelectorAll<HTMLInputElement>('.twos-input'));
+  const twosCopyButtons = Array.from(twosPanel.querySelectorAll<HTMLButtonElement>('.twos-copy'));
+  const bitInspector = root.querySelector<HTMLElement>('#bit-inspector')!;
+  const twosBitStrip = root.querySelector<HTMLElement>('#twos-bit-strip')!;
+  const twosSignSummary = root.querySelector<HTMLElement>('#twos-sign-summary')!;
+  const twosFormula = root.querySelector<HTMLElement>('#twos-formula')!;
   const dropzone = root.querySelector<HTMLElement>('#dropzone')!;
   const fileInput = root.querySelector<HTMLInputElement>('#file-input')!;
   const uploadError = root.querySelector<HTMLElement>('#upload-error')!;
@@ -197,8 +263,48 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
 
   converterCopyButtons.forEach((button) => {
     button.addEventListener('click', async () => {
-      const input = root.querySelector<HTMLInputElement>(
+      const input = converterPanel.querySelector<HTMLInputElement>(
         `.converter-input[data-base="${button.dataset.base}"]`,
+      );
+      if (!input?.value) return;
+
+      try {
+        await navigator.clipboard.writeText(input.value);
+        showCopyFeedback(button, 'Copied');
+      } catch {
+        showCopyFeedback(button, 'Copy failed');
+      }
+    });
+  });
+
+  twosInputs.forEach((input) => {
+    input.addEventListener('input', () => {
+      handlers.onTwosComplementInput(
+        input.dataset.field as TwosComplementField,
+        input.value,
+      );
+    });
+  });
+
+  widthPresetButtons.forEach((button) => {
+    button.addEventListener('click', () => {
+      handlers.onTwosComplementBitWidthChange(Number(button.dataset.width));
+    });
+  });
+
+  twosCustomWidth.addEventListener('change', () => {
+    const bitWidth = Number(twosCustomWidth.value);
+    if (Number.isInteger(bitWidth) && bitWidth >= 2 && bitWidth <= 256) {
+      handlers.onTwosComplementBitWidthChange(bitWidth);
+    } else {
+      twosCustomWidth.reportValidity();
+    }
+  });
+
+  twosCopyButtons.forEach((button) => {
+    button.addEventListener('click', async () => {
+      const input = twosPanel.querySelector<HTMLInputElement>(
+        `.twos-input[data-field="${button.dataset.field}"]`,
       );
       if (!input?.value) return;
 
@@ -219,13 +325,18 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
     render(state: AppState) {
       const isConnected = state.toolMode === 'connected-region-remove';
       const isConverter = state.toolMode === 'base-converter';
+      const isTwosComplement = state.toolMode === 'twos-complement';
+      const isNumericTool = isConverter || isTwosComplement;
 
       toolModeSelect.value = state.toolMode;
-      imageLayout.hidden = isConverter;
+      imageLayout.hidden = isNumericTool;
       converterPanel.hidden = !isConverter;
+      twosPanel.hidden = !isTwosComplement;
       subtitle.textContent = isConverter
         ? 'Convert integers between decimal, hexadecimal, octal, and binary.'
-        : 'Pick a tool, process images in your browser, and download PNGs.';
+        : isTwosComplement
+          ? 'Encode signed integers and decode fixed-width two’s complement values.'
+          : 'Pick a tool, process images in your browser, and download PNGs.';
       globalColorsSection.hidden = isConnected;
       connectedSeedsSection.hidden = !isConnected;
       gapSealSection.hidden = !isConnected;
@@ -248,6 +359,57 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
       converterMessage.textContent =
         state.converter.error ?? 'Non-negative integers only. Prefixes 0x, 0o, and 0b are accepted.';
       converterMessage.classList.toggle('error', state.converter.error !== null);
+
+      const twos = state.twosComplement;
+      const { min, max } = getSignedRange(twos.bitWidth);
+      twosRange.textContent = `Signed range: ${min} to ${max}`;
+      twosCustomWidth.value = String(twos.bitWidth);
+      widthPresetButtons.forEach((button) => {
+        const isSelected = Number(button.dataset.width) === twos.bitWidth;
+        button.classList.toggle('selected', isSelected);
+        button.setAttribute('aria-pressed', String(isSelected));
+      });
+
+      twosInputs.forEach((input) => {
+        const field = input.dataset.field as TwosComplementField;
+        if (field !== twos.activeField) {
+          input.value =
+            twos.value === null ? '' : formatTwosComplement(twos.value, field, twos.bitWidth);
+        }
+        const isInvalid = field === twos.activeField && twos.error !== null;
+        input.classList.toggle('invalid', isInvalid);
+        input.setAttribute('aria-invalid', String(isInvalid));
+      });
+      twosCopyButtons.forEach((button) => {
+        const field = button.dataset.field as TwosComplementField;
+        const input = twosPanel.querySelector<HTMLInputElement>(
+          `.twos-input[data-field="${field}"]`,
+        );
+        const isInvalid = field === twos.activeField && twos.error !== null;
+        button.disabled = !input?.value || isInvalid;
+      });
+
+      const defaultTwosMessage =
+        'Binary and hex are decoded using the selected width. Spaces, underscores, 0b, and 0x are accepted.';
+      twosMessage.textContent = twos.error ?? twos.notice ?? defaultTwosMessage;
+      twosMessage.classList.toggle('error', twos.error !== null);
+
+      bitInspector.hidden = twos.value === null;
+      if (twos.value !== null) {
+        const raw = getUnsignedValue(twos.value, twos.bitWidth);
+        const bits = formatTwosComplement(twos.value, 'bin', twos.bitWidth);
+        twosBitStrip.innerHTML = renderBitStrip(bits);
+        twosSignSummary.textContent =
+          twos.value < 0n
+            ? 'Negative · sign bit 1'
+            : twos.value === 0n
+              ? 'Zero · sign bit 0'
+              : 'Positive · sign bit 0';
+        twosFormula.textContent =
+          twos.value < 0n
+            ? `${raw} = 2^${twos.bitWidth} + (${twos.value})`
+            : `${raw} is stored directly; the sign bit stays 0.`;
+      }
 
       clearAllBtn.hidden = state.jobs.length === 0;
       emptyState.hidden = state.jobs.length > 0;
@@ -344,6 +506,55 @@ function renderConverterRow(base: NumberBase, shortLabel: string, label: string,
       <button type="button" class="btn btn-ghost converter-copy" data-base="${base}">Copy</button>
     </div>
   `;
+}
+
+function renderTwosComplementRow(
+  field: TwosComplementField,
+  shortLabel: string,
+  label: string,
+  placeholder: string,
+): string {
+  return `
+    <div class="converter-row">
+      <label class="base-badge" for="twos-${field}">
+        <span>${shortLabel}</span>
+        <small>${label}</small>
+      </label>
+      <input
+        type="text"
+        id="twos-${field}"
+        class="converter-input twos-input"
+        data-field="${field}"
+        placeholder="${placeholder}"
+        inputmode="${field === 'signed' || field === 'unsigned' ? 'numeric' : 'text'}"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button type="button" class="btn btn-ghost converter-copy twos-copy" data-field="${field}">Copy</button>
+    </div>
+  `;
+}
+
+function renderBitStrip(bits: string): string {
+  const firstGroupSize = bits.length % 4 || 4;
+  const groups: string[] = [];
+  let cursor = 0;
+
+  while (cursor < bits.length) {
+    const size = cursor === 0 ? firstGroupSize : 4;
+    const group = bits
+      .slice(cursor, cursor + size)
+      .split('')
+      .map((bit, index) => {
+        const isSignBit = cursor === 0 && index === 0;
+        return `<span class="bit${isSignBit ? ' sign-bit' : ''}">${bit}</span>`;
+      })
+      .join('');
+    groups.push(`<span class="bit-group">${group}</span>`);
+    cursor += size;
+  }
+
+  return groups.join('');
 }
 
 function showCopyFeedback(button: HTMLButtonElement, message: string) {

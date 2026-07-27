@@ -9,6 +9,7 @@ A browser-based collection of small utilities. Everything runs **entirely in you
 | **Global color remove** | Make every pixel matching selected color(s) transparent |
 | **Connected region remove** | Click a pixel; only the connected matching region becomes transparent |
 | **DEC / HEX / OCT / BIN** | Instantly convert non-negative integers between four number bases |
+| **Two's complement** | Encode signed integers and decode fixed-width binary or hexadecimal values |
 
 Switch tools with the **Tool** dropdown in the sidebar.
 
@@ -22,6 +23,7 @@ Switch tools with the **Tool** dropdown in the sidebar.
 - **Live preview** — original and processed views update as settings change
 - **Per-image download** — export each result as `{original-name}-transparent.png`
 - **Base converter** — edit decimal, hexadecimal, octal, or binary and instantly update the other three
+- **Two's complement converter** — switch between signed, unsigned, hexadecimal, and binary views at 2–256 bits
 
 ## Quick start
 
@@ -80,6 +82,14 @@ Use **Clear all** to reset the session and free memory.
 
 Hexadecimal, octal, and binary inputs also accept `0x`, `0o`, and `0b` prefixes. Large integers are supported.
 
+### Two's complement
+
+1. Choose a common bit width (8, 16, 32, or 64), or enter a custom width from 2–256 bits.
+2. Enter a signed decimal value, unsigned storage value, hexadecimal pattern, or binary pattern.
+3. Read or copy the synchronized representations and inspect the highlighted sign bit.
+
+Binary and hexadecimal fields accept spaces, underscores, and `0b` / `0x` prefixes. Values that do not fit the selected width show a range error. Reducing the bit width wraps the current value to the new width.
+
 ### Tolerance
 
 Color matching uses **per-channel tolerance**: red, green, and blue must each be within ±N of the target.
@@ -132,6 +142,8 @@ Re-processing is debounced (150 ms) when settings change.
 │   ├── main.ts             # State, event wiring, debounced processing
 │   ├── ui.ts               # DOM layout, controls, preview grid
 │   ├── imageProcessor.ts   # Canvas pixel logic, flood fill, PNG export
+│   ├── baseConverter.ts     # Number-base parsing and formatting
+│   ├── twosComplement.ts    # Signed fixed-width conversion logic
 │   ├── types.ts            # Shared TypeScript interfaces
 │   └── styles.css          # Layout and theme
 └── public/                 # Static assets (favicon)

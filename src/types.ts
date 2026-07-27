@@ -4,14 +4,27 @@ export interface RGB {
   b: number;
 }
 
-export type ToolMode = 'global-color-remove' | 'connected-region-remove' | 'base-converter';
+export type ToolMode =
+  | 'global-color-remove'
+  | 'connected-region-remove'
+  | 'base-converter'
+  | 'twos-complement';
 
 export type NumberBase = 'dec' | 'hex' | 'oct' | 'bin';
+export type TwosComplementField = 'signed' | 'unsigned' | 'hex' | 'bin';
 
 export interface ConverterState {
   value: bigint | null;
   activeBase: NumberBase | null;
   error: string | null;
+}
+
+export interface TwosComplementState {
+  value: bigint | null;
+  bitWidth: number;
+  activeField: TwosComplementField | null;
+  error: string | null;
+  notice: string | null;
 }
 
 export interface RegionSeed {
@@ -37,4 +50,5 @@ export interface AppState {
   gapSeal: number;
   seeds: RegionSeed[];
   converter: ConverterState;
+  twosComplement: TwosComplementState;
 }
