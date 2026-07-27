@@ -7,6 +7,7 @@ import {
   processImageFileConnected,
   samplePixelFromImage,
 } from './imageProcessor';
+import { parseBase } from './baseConverter';
 import { createApp, downloadBlob } from './ui';
 
 const MAX_UNDO = 50;
@@ -49,6 +50,11 @@ const state: AppState = {
   tolerance: 10,
   gapSeal: 0,
   seeds: [],
+  converter: {
+    value: null,
+    activeBase: null,
+    error: null,
+  },
 };
 
 const undoStack: UndoAction[] = [];
@@ -130,8 +136,10 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
   onToolModeChange(mode: ToolMode) {
     if (state.toolMode === mode) return;
     state.toolMode = mode;
-    clearProcessed(state.jobs);
-    scheduleProcess();
+    if (mode !== 'base-converter') {
+      clearProcessed(state.jobs);
+      scheduleProcess();
+    }
     ui.render(state);
   },
 
@@ -176,6 +184,17 @@ const ui = createApp(document.querySelector<HTMLElement>('#app')!, {
     state.seeds = [];
     clearProcessed(state.jobs);
     scheduleProcess();
+    ui.render(state);
+  },
+
+  onConverterInput(base, text) {
+    state.converter.activeBase = base;
+    try {
+      state.converter.value = parseBase(text, base);
+      state.converter.error = null;
+    } catch (error) {
+      state.converter.error = error instanceof Error ? error.message : 'Enter a valid integer.';
+    }
     ui.render(state);
   },
 
@@ -243,6 +262,8 @@ function scheduleProcess() {
 }
 
 async function runProcessAll() {
+  if (state.toolMode === 'base-converter') return;
+
   if (processing) {
     pendingProcess = true;
     return;

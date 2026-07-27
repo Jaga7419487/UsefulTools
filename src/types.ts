@@ -4,7 +4,15 @@ export interface RGB {
   b: number;
 }
 
-export type ToolMode = 'global-color-remove' | 'connected-region-remove';
+export type ToolMode = 'global-color-remove' | 'connected-region-remove' | 'base-converter';
+
+export type NumberBase = 'dec' | 'hex' | 'oct' | 'bin';
+
+export interface ConverterState {
+  value: bigint | null;
+  activeBase: NumberBase | null;
+  error: string | null;
+}
 
 export interface RegionSeed {
   jobId: string;
@@ -28,4 +36,5 @@ export interface AppState {
   tolerance: number;
   gapSeal: number;
   seeds: RegionSeed[];
+  converter: ConverterState;
 }

@@ -1,4 +1,5 @@
-import type { AppState, ImageJob, RGB, ToolMode } from './types';
+import type { AppState, ImageJob, NumberBase, RGB, ToolMode } from './types';
+import { formatBase } from './baseConverter';
 import { rgbToHex } from './imageProcessor';
 
 export interface UIHandlers {
@@ -10,6 +11,7 @@ export interface UIHandlers {
   onToleranceChange: (tolerance: number) => void;
   onGapSealChange: (gapSeal: number) => void;
   onClearSeeds: () => void;
+  onConverterInput: (base: NumberBase, text: string) => void;
   onImageClick: (jobId: string, clickX: number, clickY: number, displayWidth: number, displayHeight: number) => void;
   onDownload: (jobId: string) => void;
 }
@@ -20,17 +22,18 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
       <header class="header">
         <div class="header-text">
           <h1>Useful Tools</h1>
-          <p class="subtitle">Pick a tool, process images in your browser, and download PNGs.</p>
+          <p class="subtitle" id="subtitle">Pick a tool, process images in your browser, and download PNGs.</p>
         </div>
         <div class="header-tool">
           <label for="tool-mode" class="tool-label">Tool</label>
           <select id="tool-mode" class="tool-select">
             <option value="global-color-remove">Global color remove</option>
             <option value="connected-region-remove">Connected region remove</option>
+            <option value="base-converter">DEC / HEX / OCT / BIN</option>
           </select>
         </div>
       </header>
-      <div class="layout">
+      <div class="layout" id="image-layout">
         <aside class="panel controls">
           <section class="section">
             <h2>Upload</h2>
@@ -86,9 +89,30 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
           <div class="preview-grid" id="preview-grid" hidden></div>
         </main>
       </div>
+      <main class="panel converter-panel" id="converter-panel" hidden>
+        <div class="converter-heading">
+          <h2>Number base converter</h2>
+          <p>Edit any field and the others update instantly.</p>
+        </div>
+        <div class="converter-fields">
+          ${renderConverterRow('dec', 'DEC', 'Decimal', '255')}
+          ${renderConverterRow('hex', 'HEX', 'Hexadecimal', 'FF')}
+          ${renderConverterRow('oct', 'OCT', 'Octal', '377')}
+          ${renderConverterRow('bin', 'BIN', 'Binary', '11111111')}
+        </div>
+        <p class="converter-message" id="converter-message" aria-live="polite">
+          Non-negative integers only. Prefixes 0x, 0o, and 0b are accepted.
+        </p>
+      </main>
     </div>
   `;
 
+  const subtitle = root.querySelector<HTMLElement>('#subtitle')!;
+  const imageLayout = root.querySelector<HTMLElement>('#image-layout')!;
+  const converterPanel = root.querySelector<HTMLElement>('#converter-panel')!;
+  const converterMessage = root.querySelector<HTMLElement>('#converter-message')!;
+  const converterInputs = Array.from(root.querySelectorAll<HTMLInputElement>('.converter-input'));
+  const converterCopyButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('.converter-copy'));
   const dropzone = root.querySelector<HTMLElement>('#dropzone')!;
   const fileInput = root.querySelector<HTMLInputElement>('#file-input')!;
   const uploadError = root.querySelector<HTMLElement>('#upload-error')!;
@@ -165,6 +189,28 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
     handlers.onGapSealChange(val);
   });
 
+  converterInputs.forEach((input) => {
+    input.addEventListener('input', () => {
+      handlers.onConverterInput(input.dataset.base as NumberBase, input.value);
+    });
+  });
+
+  converterCopyButtons.forEach((button) => {
+    button.addEventListener('click', async () => {
+      const input = root.querySelector<HTMLInputElement>(
+        `.converter-input[data-base="${button.dataset.base}"]`,
+      );
+      if (!input?.value) return;
+
+      try {
+        await navigator.clipboard.writeText(input.value);
+        showCopyFeedback(button, 'Copied');
+      } catch {
+        showCopyFeedback(button, 'Copy failed');
+      }
+    });
+  });
+
   return {
     showUploadError(message: string) {
       uploadError.textContent = message;
@@ -172,11 +218,36 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
     },
     render(state: AppState) {
       const isConnected = state.toolMode === 'connected-region-remove';
+      const isConverter = state.toolMode === 'base-converter';
 
       toolModeSelect.value = state.toolMode;
+      imageLayout.hidden = isConverter;
+      converterPanel.hidden = !isConverter;
+      subtitle.textContent = isConverter
+        ? 'Convert integers between decimal, hexadecimal, octal, and binary.'
+        : 'Pick a tool, process images in your browser, and download PNGs.';
       globalColorsSection.hidden = isConnected;
       connectedSeedsSection.hidden = !isConnected;
       gapSealSection.hidden = !isConnected;
+
+      converterInputs.forEach((input) => {
+        const base = input.dataset.base as NumberBase;
+        if (base !== state.converter.activeBase) {
+          input.value = state.converter.value === null ? '' : formatBase(state.converter.value, base);
+        }
+        const isInvalid = base === state.converter.activeBase && state.converter.error !== null;
+        input.classList.toggle('invalid', isInvalid);
+        input.setAttribute('aria-invalid', String(isInvalid));
+      });
+      converterCopyButtons.forEach((button) => {
+        const input = root.querySelector<HTMLInputElement>(
+          `.converter-input[data-base="${button.dataset.base}"]`,
+        );
+        button.disabled = !input?.value;
+      });
+      converterMessage.textContent =
+        state.converter.error ?? 'Non-negative integers only. Prefixes 0x, 0o, and 0b are accepted.';
+      converterMessage.classList.toggle('error', state.converter.error !== null);
 
       clearAllBtn.hidden = state.jobs.length === 0;
       emptyState.hidden = state.jobs.length > 0;
@@ -251,6 +322,35 @@ export function createApp(root: HTMLElement, handlers: UIHandlers) {
       });
     },
   };
+}
+
+function renderConverterRow(base: NumberBase, shortLabel: string, label: string, placeholder: string): string {
+  return `
+    <div class="converter-row">
+      <label class="base-badge" for="converter-${base}">
+        <span>${shortLabel}</span>
+        <small>${label}</small>
+      </label>
+      <input
+        type="text"
+        id="converter-${base}"
+        class="converter-input"
+        data-base="${base}"
+        placeholder="${placeholder}"
+        inputmode="${base === 'dec' ? 'numeric' : 'text'}"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button type="button" class="btn btn-ghost converter-copy" data-base="${base}">Copy</button>
+    </div>
+  `;
+}
+
+function showCopyFeedback(button: HTMLButtonElement, message: string) {
+  button.textContent = message;
+  window.setTimeout(() => {
+    button.textContent = 'Copy';
+  }, 1200);
 }
 
 function escapeHtml(text: string): string {

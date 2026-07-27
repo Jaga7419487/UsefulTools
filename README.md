@@ -1,6 +1,6 @@
 # Useful Tools
 
-A browser-based toolkit for image utilities. Everything runs **entirely in your browser** — images are never uploaded to a server.
+A browser-based collection of small utilities. Everything runs **entirely in your browser** — nothing is uploaded to a server.
 
 ## Tools
 
@@ -8,6 +8,7 @@ A browser-based toolkit for image utilities. Everything runs **entirely in your 
 |------|----------------|
 | **Global color remove** | Make every pixel matching selected color(s) transparent |
 | **Connected region remove** | Click a pixel; only the connected matching region becomes transparent |
+| **DEC / HEX / OCT / BIN** | Instantly convert non-negative integers between four number bases |
 
 Switch tools with the **Tool** dropdown in the sidebar.
 
@@ -20,6 +21,7 @@ Switch tools with the **Tool** dropdown in the sidebar.
 - **Gap seal** (connected mode) — break thin same-color bridges so separated areas stay separate
 - **Live preview** — original and processed views update as settings change
 - **Per-image download** — export each result as `{original-name}-transparent.png`
+- **Base converter** — edit decimal, hexadecimal, octal, or binary and instantly update the other three
 
 ## Quick start
 
@@ -70,6 +72,13 @@ Use **Clear all** to reset the session and free memory.
 2. Click again to add more regions on the same or other images.
 3. Raise **Gap seal** if a thin crack in a divider causes the fill to leak into another area.
 4. Use **Clear seeds** to reset region selections.
+
+### DEC / HEX / OCT / BIN
+
+1. Enter a non-negative integer in any field.
+2. Read or copy the instantly updated values from the other three fields.
+
+Hexadecimal, octal, and binary inputs also accept `0x`, `0o`, and `0b` prefixes. Large integers are supported.
 
 ### Tolerance
 
